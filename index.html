@@ -42,6 +42,7 @@
   .cmsg.mine{align-self:flex-end;background:#163220;border-bottom-left-radius:.8em;border-bottom-right-radius:.25em}
   .cnm{font-size:.7em;font-weight:800;font-family:system-ui,sans-serif} .ctm{font-size:.55em;color:var(--dim);text-align:right;font-family:system-ui,sans-serif}
   .ctx{white-space:pre-wrap;overflow-wrap:anywhere}
+  .ctx a.lnk{color:var(--accent);text-decoration:underline;word-break:break-all}
   .cimg{display:block;max-width:100%;max-height:45vh;border-radius:.5em;margin:.2em 0;background:#222;min-width:5em;min-height:3em;cursor:zoom-in}
   .cpick{flex:0 0 auto;border:2px solid var(--line);border-radius:14px;padding:.35em .5em;cursor:pointer}
   body.light .cmsg{background:#fff} body.light .cmsg.mine{background:#d6efdd}
@@ -158,6 +159,7 @@
   .mnote-t{font-size:1.15em;font-weight:700;line-height:1.3;margin-top:.5vw;white-space:pre-wrap}
   body:not(.light) .mnote-h{color:#ffd54a} body:not(.light) .mnote-t{color:#fff}
 </style>
+<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
 </head>
 <body>
 <div id="bg" aria-hidden="true"></div>
@@ -878,7 +880,47 @@
 
   // ----- Share a project: a private link that shows only this project's steps and materials -----
   let shareOpen = null;
-  const shareLink = p => { const m = String(SYNC_URL).match(/\/s\/([\w-]+)\/exec/); return m && p.share ? 'https://joebarcey.github.io/home-hub/share.html#s=' + p.share + '&a=' + m[1] : ''; };
+  let shareTab = 'steps';   // the tab you're on when you share; the link opens there
+  const shareLink = p => { const m = String(SYNC_URL).match(/\/s\/([\w-]+)\/exec/);
+    return m && p.share ? 'https://joebarcey.github.io/home-hub/share.html#s=' + p.share + '&a=' + m[1] + (/^(materials|chat)$/.test(shareTab) ? '&t=' + shareTab : '') : ''; };
+  // ----- Notifications: Ashton (or anyone with the link) posts, checks off or adds → your phone gets a notification -----
+  const ON_SITE = location.hostname === 'joebarcey.github.io';
+  const STANDALONE = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+  let bell = 'off';   // off | ask | on | needhome | blocked
+  window.OneSignalDeferred = window.OneSignalDeferred || [];
+  OneSignalDeferred.push(async function(OneSignal){
+    if (!ON_SITE || !(IS_PHONE || IS_DESK)) return;
+    if (/iPhone|iPad|iPod/.test(navigator.userAgent) && !STANDALONE) { bell = 'needhome'; return; }
+    try {
+      await OneSignal.init({ appId: 'ffe54041-4189-4d1b-9070-89a88ca14cbd', safari_web_id: 'web.onesignal.auto.39e347a3-7290-467c-af89-3542a6fc2365',
+        serviceWorkerPath: 'home-hub/OneSignalSDKWorker.js', serviceWorkerParam: { scope: '/home-hub/' } });
+      const upd = async () => {
+        bell = OneSignal.Notifications.permission ? 'on' : (window.Notification && Notification.permission === 'denied' ? 'blocked' : 'ask');
+        if (bell === 'on' && SYNC_URL) {
+          try { await OneSignal.login('hh-owner'); } catch(e){}
+          const url = location.origin + location.pathname + '?sync=' + SYNC_URL;
+          let had = ''; try { had = localStorage.getItem('mrbd-hh-owner-url') || ''; } catch(e){}
+          if (had !== url) fetch(SYNC_URL + '?action=push', {method:'POST', body: JSON.stringify({op:'owner', url})}).then(r => r.json())
+            .then(j => { if (j && j.ok) try { localStorage.setItem('mrbd-hh-owner-url', url); } catch(e){} }).catch(() => {});
+        }
+        if (shareOpen) render();
+      };
+      OneSignal.Notifications.addEventListener('permissionChange', upd);
+      window.__askPush = async () => { try { await OneSignal.Notifications.requestPermission(); } catch(e){} upd(); };
+      upd();
+    } catch(e){ bell = 'off'; }
+  });
+  function bellRow(){
+    if (bell === 'ask') return `<button class="main small" id="bellb" style="justify-content:center;width:100%;margin-top:.4em">🔔 Notify me when they post</button>`;
+    if (bell === 'on') return `<div class="sub" style="margin-top:.4em;font-size:1em">🔔 You’ll get a notification when they message you, add something or check something off.</div>`;
+    if (bell === 'needhome') return `<div class="sub" style="margin-top:.4em;font-size:1em">🔔 For notifications, open Home Hub from its Home Screen icon.</div>`;
+    if (bell === 'blocked') return `<div class="sub" style="margin-top:.4em;font-size:1em">🔕 Notifications are off. Turn them on in Settings → Notifications → Home Hub.</div>`;
+    return '';
+  }
+  // web links in chat messages are tappable and open the page they came from
+  const linkify = h => h.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]|www\.[^\s<]+[^\s<.,;:!?)\]'"])/g, u => {
+    const href = (/^http/.test(u) ? u : 'https://' + u).replace(/"/g, '%22'), show = u.replace(/^https?:\/\/(www\.)?/, '');
+    return `<a class="lnk" href="${href}" target="_blank" rel="noopener noreferrer">🔗 ${show.length > 42 ? show.slice(0, 40) + '…' : show}</a>`; });
   function newToken(){ try { const a = new Uint8Array(12); crypto.getRandomValues(a); return [...a].map(x => x.toString(16).padStart(2, '0')).join(''); } catch(e){ return (Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)).slice(0, 24); } }
   function shareHtml(p){
     if (shareOpen !== p.id) return `<div class="row"><button class="main small" id="shareb" style="justify-content:center;color:var(--accent)">🔗 ${p.share ? 'Shared · see link' : 'Share this project'}</button></div>`;
@@ -886,7 +928,8 @@
     return `<div class="shbox"><b>🔗 Share link</b><div class="sub" style="font-size:1em">Anyone you send this to can see this project’s steps and materials, check things off and add to them. Their name shows in their own color.</div>
       <input id="sharelink" value="${esc(link)}" readonly aria-label="Share link">
       <div class="acts"><button class="main small" id="sharecopy">📋 Copy</button><button class="main small" id="sharetext">💬 Text it</button>
-        <button class="main small ${armed==='unshare'?'danger':''}" id="unshare">${armed==='unshare'?'Sure? Link stops working':'⛔ Stop sharing'}</button><button class="main small" id="shareclose">Close</button></div></div>`;
+        <button class="main small ${armed==='unshare'?'danger':''}" id="unshare">${armed==='unshare'?'Sure? Link stops working':'⛔ Stop sharing'}</button><button class="main small" id="shareclose">Close</button></div>
+      ${bellRow()}</div>`;
   }
   function wireShare(p){
     const b = document.getElementById('shareb');
@@ -903,6 +946,7 @@
     if (un) un.onclick = () => { if (armed === 'unshare') { delete p.share; touch(p); armed = null; shareOpen = null; save(); render(); toast('Sharing stopped. The old link no longer works.'); }
       else { armed = 'unshare'; render(); } };
     const cl = document.getElementById('shareclose'); if (cl) cl.onclick = () => { shareOpen = null; armed = null; render(); };
+    const bb = document.getElementById('bellb'); if (bb) bb.onclick = () => window.__askPush && window.__askPush();
   }
   // Project tabs, plus 💬 Chat once the project is shared (or has messages)
   const hasChat = p => !!p.share || live(p.chat).length > 0;
@@ -923,7 +967,7 @@
       ${ms.length ? ms.map(m => { const mine = !m.by, who = m.by;
         return `<div class="cmsg ${mine ? 'mine' : ''}" tabindex="0">${mine ? '' : `<div class="cnm" style="color:${esc(String(who.c || '#7bbcff').replace(/[^#0-9a-fA-F]/g, ''))}">${esc(who.n)}</div>`}
           ${m.ph ? `<img class="cimg" data-cph="${esc(m.id)}" alt="Picture"${chatPh[m.id] ? ` src="${chatPh[m.id]}"` : ''}>` : ''}
-          ${m.text ? `<div class="ctx">${esc(m.text)}</div>` : ''}<div class="ctm">${chatWhen(m.at || m.c || 0)}</div></div>`; }).join('')
+          ${m.text ? `<div class="ctx">${linkify(esc(m.text))}</div>` : ''}<div class="ctm">${chatWhen(m.at || m.c || 0)}</div></div>`; }).join('')
         : `<div class="empty">No messages yet.${p.share ? '<br>Everyone with the share link sees this chat.' : ''}</div>`}
       </div>
       <div class="add"><input id="newi" type="text" placeholder="Message" aria-label="Message">${IS_PHONE || IS_DESK ? '<label class="cpick" aria-label="Send a picture">📷<input type="file" id="chatpic" accept="image/*" hidden></label>' : ''}<button id="addi">Send</button></div>`;
@@ -959,7 +1003,7 @@
       ${projTabs(p, tab.id)}
       <div class="scroll">
         ${checklistRows(p[tab.id], true, tab.id==='materials') || '<div class="empty">Nothing here yet.</div>'}
-        ${IS_PHONE || IS_DESK ? shareHtml(p) : ''}
+        ${IS_PHONE || IS_DESK ? (shareTab = tab.id, shareHtml(p)) : ''}
         ${LIGHT && !showMgmt && editItem!=='pname' ? '' : `${editItem==='pname' ? editRow(p.name, 'Project name') : `<div class="row"><button class="main small" id="renp" style="justify-content:center">✏️ Rename project</button></div>`}
         <div class="row"><button class="main small ${armed===p.id?'danger':''}" id="delp" style="justify-content:center">${armed===p.id?'Press again to delete project':'🗑 Delete project'}</button></div>`}
       </div>` + addBox(tab.ph);
