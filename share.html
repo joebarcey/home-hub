@@ -4,12 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#000000">
+<link rel="manifest" href="share-manifest.json">
+<link rel="apple-touch-icon" href="icon-project.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Project">
 <meta name="robots" content="noindex">
 <title>Shared project</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Merienda:wght@700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
 <style>
   :root{ --bg:#000; --card:#121212; --ink:#f2f2f2; --muted:#9a9a9a; --line:#2a2a2a; --good:#7dff9a; --accent:#5fd3ff; --warn:#ffb35c;
     --font:-apple-system,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif; color-scheme:dark; }
@@ -29,6 +32,8 @@
   .msg.mine{align-self:flex-end;background:#16351f;border-bottom-left-radius:16px;border-bottom-right-radius:5px}
   .msg .nm{font-size:.74rem;font-weight:800;margin-bottom:2px} .msg .tm{font-size:.68rem;color:var(--muted);margin-top:3px;text-align:right}
   .msg .tx{white-space:pre-wrap;overflow-wrap:anywhere}
+  .msg a.lnk{color:#7bd3ff;text-decoration:underline;word-break:break-all}
+  .bell{border:1.5px solid var(--line);background:var(--card);border-radius:12px;padding:9px 12px;font-weight:700;font-size:.85rem;cursor:pointer;width:100%;margin:0 0 12px;text-align:center}
   .msg img{display:block;max-width:100%;max-height:300px;border-radius:10px;margin:4px 0;background:#222;min-width:120px;min-height:80px;cursor:zoom-in}
   .compose{position:sticky;bottom:0;background:var(--bg);padding:8px 0 calc(env(safe-area-inset-bottom,0px) + 6px);display:flex;gap:8px;align-items:flex-end}
   .compose textarea{flex:1;min-width:0;background:#111;border:1.5px solid var(--line);border-radius:14px;padding:10px 12px;font-size:16px;resize:none;max-height:120px}
@@ -57,7 +62,9 @@
 <script>
 (() => {
   // The link looks like share.html#s=<project key>&a=<server id>. Nothing else of Home Hub is reachable from this page.
-  const P = new URLSearchParams(location.hash.slice(1));
+  // links can be share.html?s=..&a=.. (new) or share.html#s=..&a=.. (older); both work
+  const P = new URLSearchParams(location.search.slice(1) || location.hash.slice(1));
+  if (!P.get('s')) { const H = new URLSearchParams(location.hash.slice(1)); H.forEach((v, k) => P.set(k, v)); }
   const TOK = P.get('s') || '', AID = (P.get('a') || '').replace(/[^\w-]/g, '');
   const API = AID ? 'https://script.google.com/macros/s/' + AID + '/exec' : '';
   const app = document.getElementById('app');
@@ -67,6 +74,47 @@
   let me = null; try { me = JSON.parse(localStorage.getItem('hh-share-me') || 'null'); } catch(e){}
   let proj = null, tab = 'steps', err = '', busy = false, setup = !me;
   try { tab = localStorage.getItem('hh-share-tab-' + TOK) || 'steps'; } catch(e){}
+  // A link like ...&t=chat (from a notification) opens that tab
+  const T0 = P.get('t'); if (/^(steps|materials|chat)$/.test(T0 || '')) tab = T0;
+  // keep the address as ?s=..&a=.. (no tab), so a Home Screen icon saved from here opens this project
+  try { if (TOK && AID && location.search !== '?s=' + TOK + '&a=' + AID) history.replaceState(null, '', location.pathname + '?s=' + TOK + '&a=' + AID); } catch(e){}
+  // This phone's id, so notifications reach it (and not the person who sent the message)
+  let DEV = ''; try { DEV = localStorage.getItem('hh-share-dev') || ''; if (!DEV) { DEV = Math.random().toString(36).slice(2, 12) + Date.now().toString(36); localStorage.setItem('hh-share-dev', DEV); } } catch(e){ DEV = 'x' + Date.now().toString(36); }
+  // ---------- notifications (lock screen) ----------
+  const ON_SITE = location.hostname === 'joebarcey.github.io';
+  const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const STANDALONE = window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  let bell = ON_SITE ? (IS_IOS && !STANDALONE ? 'needhome' : 'wait') : 'off';   // off | wait | ask | on | needhome | blocked
+  const baseUrl = () => location.origin + location.pathname + '?s=' + TOK + '&a=' + AID;
+  window.OneSignalDeferred = window.OneSignalDeferred || [];
+  if (ON_SITE && bell !== 'needhome') OneSignalDeferred.push(async function(OneSignal){
+    try {
+      await OneSignal.init({ appId: 'ffe54041-4189-4d1b-9070-89a88ca14cbd', safari_web_id: 'web.onesignal.auto.39e347a3-7290-467c-af89-3542a6fc2365',
+        serviceWorkerPath: 'home-hub/OneSignalSDKWorker.js', serviceWorkerParam: { scope: '/home-hub/' } });
+      const upd = async () => {
+        bell = OneSignal.Notifications.permission ? 'on' : (window.Notification && Notification.permission === 'denied' ? 'blocked' : 'ask');
+        if (bell === 'on' && me) { try { await OneSignal.login('sh-' + DEV); } catch(e){}
+          let done = ''; try { done = localStorage.getItem('hh-share-sub-' + TOK) || ''; } catch(e){}
+          if (done !== me.n) { fetch(API + '?action=share&s=' + encodeURIComponent(TOK), {method:'POST', body: JSON.stringify({op:'sub', dev: DEV, by: me, url: baseUrl()})})
+            .then(r => r.json()).then(j => { if (j && j.ok) try { localStorage.setItem('hh-share-sub-' + TOK, me.n); } catch(e){} }).catch(() => {}); } }
+        if (!busy && !setup) render();
+      };
+      OneSignal.Notifications.addEventListener('permissionChange', upd);
+      window.__bellUpd = upd;
+      window.__askPush = async () => { try { await OneSignal.Notifications.requestPermission(); } catch(e){} upd(); };
+      upd();
+    } catch(e){ bell = 'off'; }
+  });
+  function bellHtml(){
+    if (bell === 'ask') return `<button class="bell" id="bellb">🔔 Get a notification when ${esc(proj.owner || 'Joe')} messages you</button>`;
+    if (bell === 'needhome') return `<div class="bell" style="cursor:default">🔔 Want notifications? Add this page to your Home Screen (Share → Add to Home Screen), then open it from there.</div>`;
+    if (bell === 'blocked') return `<div class="bell" style="cursor:default">🔕 Notifications are off for this. Turn them on in Settings → Notifications.</div>`;
+    return '';
+  }
+  // web links in messages open the page they came from
+  const linkify = h => h.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]|www\.[^\s<]+[^\s<.,;:!?)\]'"])/g, u => {
+    const href = (/^http/.test(u) ? u : 'https://' + u).replace(/"/g, '%22'), show = u.replace(/^https?:\/\/(www\.)?/, '');
+    return `<a class="lnk" href="${href}" target="_blank" rel="noopener noreferrer">🔗 ${show.length > 42 ? show.slice(0, 40) + '…' : show}</a>`; });
   let tt = null; const toast = m => { const t = document.getElementById('toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(tt); tt = setTimeout(() => t.style.display = 'none', 2600); };
 
   async function load(){
@@ -81,7 +129,7 @@
   async function send(body){
     busy = true;
     try {
-      const j = await fetch(API + '?action=share&s=' + encodeURIComponent(TOK), {method:'POST', body: JSON.stringify(Object.assign({by: me}, body))}).then(r => r.json());
+      const j = await fetch(API + '?action=share&s=' + encodeURIComponent(TOK), {method:'POST', body: JSON.stringify(Object.assign({by: me, dev: DEV}, body))}).then(r => r.json());
       if (j && j.ok) proj = j; else toast((j && j.error) || 'That didn’t save. Try again.');
     } catch(e){ toast('That didn’t save. Check your signal.'); }
     busy = false; render();
@@ -105,6 +153,7 @@
       const n = document.getElementById('nm').value.trim(); if (!n) { document.getElementById('nm').focus(); return; }
       me = {n: n.slice(0, 30), c: pick}; try { localStorage.setItem('hh-share-me', JSON.stringify(me)); } catch(e){}
       setup = false; render();
+      if (window.__bellUpd) window.__bellUpd();   // name changed: tell the server who this phone belongs to
     };
   }
   // ---------- Chat: messages and pictures for everyone on this project ----------
@@ -116,10 +165,10 @@
     return (today ? '' : d.toLocaleDateString([], {month:'short', day:'numeric'}) + ' ') + d.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}); };
   function chatHtml(){
     const ms = (proj.chat || []);
-    return `<div class="chat" id="chat">${ms.length ? ms.map(m => { const mine = isMine(m), who = m.by || {n: proj.owner || 'Joe', c: OWNER_C};
+    return bellHtml() + `<div class="chat" id="chat">${ms.length ? ms.map(m => { const mine = isMine(m), who = m.by || {n: proj.owner || 'Joe', c: OWNER_C};
       return `<div class="msg ${mine ? 'mine' : ''}">${mine ? '' : `<div class="nm" style="color:${esc(who.c)}">${esc(who.n)}</div>`}
         ${m.ph ? `<img data-ph="${esc(m.id)}" alt="Picture from ${esc(who.n)}"${photos[m.id] ? ` src="${photos[m.id]}"` : ''}>` : ''}
-        ${m.text ? `<div class="tx">${esc(m.text)}</div>` : ''}<div class="tm">${m.sending ? 'Sending…' : when(m.at)}</div></div>`; }).join('')
+        ${m.text ? `<div class="tx">${linkify(esc(m.text))}</div>` : ''}<div class="tm">${m.sending ? 'Sending…' : when(m.at)}</div></div>`; }).join('')
       : '<div class="empty">No messages yet. Say hi, or send a picture of the progress.</div>'}</div>
       <form class="compose" id="cf"><label class="pic" title="Send a picture">📷<input type="file" id="cpic" accept="image/*" hidden></label>
         <textarea id="ct" rows="1" placeholder="Message"></textarea><button class="btn">Send</button></form>`;
@@ -137,6 +186,7 @@
         if (j && j.ok && j.data) { photos[id] = 'data:image/jpeg;base64,' + j.data; app.querySelectorAll(`img[data-ph="${id}"]`).forEach(x => x.src = photos[id]); }
       }).catch(() => {});
     });
+    const bb = document.getElementById('bellb'); if (bb) bb.onclick = () => window.__askPush && window.__askPush();
     const ct = document.getElementById('ct');
     ct.oninput = () => { ct.style.height = 'auto'; ct.style.height = Math.min(120, ct.scrollHeight) + 'px'; };
     const go = async (text, photo) => {

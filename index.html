@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="apple-touch-icon" href="icon-home.png">
+<link rel="manifest" href="home-manifest.json">
 <link rel="icon" type="image/png" href="icon-home.png">
 <meta name="apple-mobile-web-app-title" content="Home Hub">
 <title>Home Hub</title>
@@ -882,7 +883,7 @@
   let shareOpen = null;
   let shareTab = 'steps';   // the tab you're on when you share; the link opens there
   const shareLink = p => { const m = String(SYNC_URL).match(/\/s\/([\w-]+)\/exec/);
-    return m && p.share ? 'https://joebarcey.github.io/home-hub/share.html#s=' + p.share + '&a=' + m[1] + (/^(materials|chat)$/.test(shareTab) ? '&t=' + shareTab : '') : ''; };
+    return m && p.share ? 'https://joebarcey.github.io/home-hub/share.html?s=' + p.share + '&a=' + m[1] + (/^(materials|chat)$/.test(shareTab) ? '&t=' + shareTab : '') : ''; };
   // ----- Notifications: Ashton (or anyone with the link) posts, checks off or adds → your phone gets a notification -----
   const ON_SITE = location.hostname === 'joebarcey.github.io';
   const STANDALONE = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
