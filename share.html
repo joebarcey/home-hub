@@ -222,9 +222,9 @@
       ${tab === 'chat' ? chatHtml() : `<form class="add" id="addf"><input id="newi" placeholder="${tab === 'steps' ? 'Add a step' : 'Add a material'}" autocomplete="off" enterkeyhint="done"><button class="btn">＋ Add</button></form>
       ${list.length ? `<div class="card">${open.concat(fin).map(row).join('')}</div>` : `<div class="empty">No ${tab} yet. Add the first one above.</div>`}
       <div class="sub" style="text-align:center;margin-top:8px">Tap an item to check it off. Changes show up for everyone.</div>`}`;
-    if (tab === 'chat') { wireChat(); return; }
     document.getElementById('me').onclick = () => { setup = true; render(); };
     app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; try { localStorage.setItem('hh-share-tab-' + TOK, tab); } catch(e){} render(); });
+    if (tab === 'chat') { wireChat(); return; }
     app.querySelectorAll('[data-t]').forEach(b => b.onclick = () => {
       const x = list.find(i => i.id === b.dataset.t); if (!x) return;
       x.done = !x.done; x.doneBy = x.done ? me : null; render();          // show it right away
