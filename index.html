@@ -201,9 +201,8 @@
   const OLD_TRACKER_KEY = 'mrbd-project-tracker-v1';
   const PROJECT_TABS = [
     {id:'goals', label:'Goals', ph:'Add a goal'},
-    {id:'materials', label:'Materials', ph:'Add a material'},
-    {id:'steps', label:'Steps', ph:'Add a step'}
-  ];
+    {id:'materials', label:'Materials', ph:'Add a material'}
+  ];   // steps live inside each goal: tap a goal to see its steps
   // Home menu. To add a new simple checklist section, add a line here.
   const SECTIONS = [
     {id:'projects', icon:'🛠', label:'Projects'},
@@ -254,7 +253,7 @@
   store();
 
   // ---------- sync ----------
-  const SUBS = PROJECT_TABS.map(t=>t.id).concat(['chat']);   // chat: messages with people the project is shared with
+  const SUBS = PROJECT_TABS.map(t=>t.id).concat(['steps','chat']);   // chat: messages with people the project is shared with
   const JOB_SUBS = ['tasks','materials'];
   const NEST = {projects:SUBS, honeydo:JOB_SUBS};   // lists that have lists inside each item
   function mergeList(a, b, subs){
@@ -994,8 +993,56 @@
         p.chat.push({id, text: t, at: now(), c: now(), u: now(), ph: now()}); save(); render(); };
         img.onerror = () => toast('Couldn’t open that picture.'); img.src = rd.result; }; rd.readAsDataURL(fl); };
   }
+  // ----- Goals hold the steps: each step remembers its goal (g); steps from before, or added
+  // with the share link, sit under "Other steps" (or go to the goal when there's only one) -----
+  function goalSteps(p, gid){ const gs=live(p.goals).map(x=>x.id); return live(p.steps).filter(s=> gid==='other' ? !gs.includes(s.g) : s.g===gid); }
+  function adoptSteps(p){
+    const gs=live(p.goals); if (gs.length!==1) return;
+    let ch=false; live(p.steps).forEach(s=>{ if (s.g!==gs[0].id){ s.g=gs[0].id; touch(s); ch=true; } });
+    if (ch) save();
+  }
+  function goalRows(p){
+    adoptSteps(p);
+    const row=(id, text, done, label)=>{ const ss=goalSteps(p, id), d=ss.filter(x=>x.done).length;
+      return `<div class="row ${done?'done':''}"><button class="main" data-gopen="${id}"><span style="min-width:0"><span class="t">${esc(text)}</span>
+        <span class="sub" style="display:block">${ss.length ? `${d}/${ss.length} steps done` : 'No steps yet · tap to add'}</span></span><span class="check">${done?'✔':'›'}</span></button></div>`; };
+    const gs=live(p.goals), other=goalSteps(p,'other');
+    return gs.map(g=>row(g.id, g.text, g.done)).join('') + (other.length ? row('other', gs.length ? 'Other steps (not under a goal)' : 'Steps', false) : '')
+      || '<div class="empty">No goals yet.<br>Add a goal, then tap it to add its steps.</div>';
+  }
+  function renderGoalSteps(pid, gid){
+    const p=live(data.projects).find(x=>x.id===pid); if(!p) return go('#/projects', true);
+    if (!Array.isArray(p.steps)) p.steps=[]; if (!Array.isArray(p.goals)) p.goals=[];
+    adoptSteps(p);
+    const gs=live(p.goals);
+    if (!gid) gid = gs.length===1 ? gs[0].id : '';   // old links to the Steps tab
+    const goal = gs.find(x=>x.id===gid);
+    if (!goal && gid!=='other') return go(`#/p/${p.id}/goals`, true);
+    const ss=goalSteps(p, gid), d=ss.filter(x=>x.done).length;
+    const back=`#/p/${p.id}/goals`;
+    app.innerHTML = header(goal ? '🎯 ' + esc(goal.text) : esc(p.name) + ' · steps', back, ss.length ? Math.round(d/ss.length*100)+'%' : '') + `
+      <div class="scroll">
+        ${checklistRows(ss, true, false, true) || '<div class="empty">No steps yet.<br>Add the first step below.</div>'}
+        ${goal ? (editItem==='gname' ? editRow(goal.text, 'Goal') : `<div class="row" style="margin-top:14px"><button class="main small" id="gdone" style="justify-content:center;color:var(--good)">${goal.done?'↩ Goal not done yet':'✔ Mark goal done'}</button></div>
+          <div class="row"><button class="main small" id="gedit" style="justify-content:center">✏️ Edit goal</button></div>
+          <div class="row"><button class="main small ${armed==='g'+goal.id?'danger':''}" id="gdel" style="justify-content:center">${armed==='g'+goal.id?'Press again to delete goal':'🗑 Delete goal'}</button></div>`) : ''}
+      </div>` + addBox('Add a step');
+    wireBack(back);
+    wireChecklist(()=>p.steps);
+    if (goal){
+      const gd=document.getElementById('gdone'); if(gd) gd.onclick=()=>{ goal.done=!goal.done; if(goal.done) goal.doneAt=now(); else delete goal.doneAt; touch(goal); save(); render(); toast(goal.done?'Goal done 🎉':'Goal back on'); };
+      const ge=document.getElementById('gedit'); if(ge) ge.onclick=()=>{ editItem='gname'; armed=null; render(); };
+      if (editItem==='gname') wireEdit(v=>{ goal.text=v; touch(goal); }, '#gedit');
+      const gx=document.getElementById('gdel'); if(gx) gx.onclick=()=>{
+        if (armed==='g'+goal.id){ remove(goal); armed=null; save(); go(back, true); toast('Goal deleted. Its steps are under Other steps.'); }
+        else { armed='g'+goal.id; render(); focusSel('#gdel'); } };
+    }
+    wireAdd(t=>{ const it=newItem(t); if (goal) it.g=goal.id; p.steps.push(it); save(); render(); focusSel('#newi'); });
+    if(!app.contains(document.activeElement)) focusFirst();
+  }
   function renderProject(id, tabId){
     const p=live(data.projects).find(x=>x.id===id); if(!p) return go('#/projects', true);
+    if (tabId === 'steps') return renderGoalSteps(id, '');
     if (tabId === 'chat' && hasChat(p)) return renderProjectChat(p);
     const tab=PROJECT_TABS.find(t=>t.id===tabId)||PROJECT_TABS[0];
     if(!Array.isArray(p[tab.id])) p[tab.id]=[];
@@ -1003,14 +1050,15 @@
     app.innerHTML = header(esc(p.name), '#/projects', g.n?g.pct+'%':'') + `
       ${projTabs(p, tab.id)}
       <div class="scroll">
-        ${checklistRows(p[tab.id], true, tab.id==='materials') || '<div class="empty">Nothing here yet.</div>'}
+        ${tab.id==='goals' ? goalRows(p) : (checklistRows(p[tab.id], true, tab.id==='materials') || '<div class="empty">Nothing here yet.</div>')}
         ${IS_PHONE || IS_DESK ? (shareTab = tab.id, shareHtml(p)) : ''}
         ${LIGHT && !showMgmt && editItem!=='pname' ? '' : `${editItem==='pname' ? editRow(p.name, 'Project name') : `<div class="row"><button class="main small" id="renp" style="justify-content:center">✏️ Rename project</button></div>`}
         <div class="row"><button class="main small ${armed===p.id?'danger':''}" id="delp" style="justify-content:center">${armed===p.id?'Press again to delete project':'🗑 Delete project'}</button></div>`}
       </div>` + addBox(tab.ph);
     wireBack('#/projects');
     app.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ go(`#/p/${p.id}/${b.dataset.tab}`, true); focusSel(`[data-tab="${b.dataset.tab}"]`); });
-    wireChecklist(()=>p[tab.id]);
+    if (tab.id==='goals') app.querySelectorAll('[data-gopen]').forEach(b=>b.onclick=()=>go(`#/p/${p.id}/steps/${b.dataset.gopen}`));
+    else wireChecklist(()=>p[tab.id]);
     wireShare(p);
     const rn=document.getElementById('renp'); if(rn) rn.onclick=()=>{ editItem='pname'; armed=null; render(); };
     if (editItem==='pname') wireEdit(v=>{ p.name=v; touch(p); }, '#renp');
@@ -1557,7 +1605,8 @@
     formOpen=false;
     const r=route();
     const sec=SECTIONS.find(s=>s.id===r.a);
-    if (r.a==='p' && r.b) renderProject(r.b, r.c);
+    if (r.a==='p' && r.b && r.c==='steps') renderGoalSteps(r.b, r.d);
+    else if (r.a==='p' && r.b) renderProject(r.b, r.c);
     else if (r.a==='overview') renderOverview(r.b);
     else if (r.a==='projects') renderProjects(r.b);
     else if (r.a==='job' && r.b) renderJob(r.b, r.c);

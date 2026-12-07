@@ -55,6 +55,7 @@
   .colors button[aria-checked="true"]{border-color:#fff}
   .legend{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
   #toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 22px);transform:translateX(-50%);background:#f2f2f2;color:#000;padding:10px 16px;border-radius:12px;font-weight:600;display:none;max-width:90%;text-align:center}
+.ghead{font-weight:700;margin:14px 4px 6px}.ghead.gdone{opacity:.6}
 </style>
 </head>
 <body>
@@ -200,6 +201,14 @@
     document.getElementById('cpic').onchange = async e => { const fl = e.target.files && e.target.files[0]; e.target.value = ''; if (!fl) return;
       try { const d = await shrink(fl); go(ct.value.trim(), d); ct.value = ''; } catch(er){ toast('Couldn’t open that picture.'); } };
   }
+  // Steps sit under the goal they belong to
+  function stepGroups(list, row){
+    const gs = (proj.goals || []), ids = gs.map(g => g.id), byDone = a => a.filter(x => !x.done).concat(a.filter(x => x.done));
+    const other = list.filter(x => !ids.includes(x.g));
+    const grp = (title, items, done) => items.length ? `<div class="ghead${done ? ' gdone' : ''}">🎯 ${esc(title)}${done ? ' ✓' : ''}</div><div class="card">${byDone(items).map(row).join('')}</div>` : '';
+    if (!gs.length || (gs.length === 1)) return `<div class="card">${byDone(list).map(row).join('')}</div>`;
+    return gs.map(g => grp(g.text, list.filter(x => x.g === g.id), g.done)).join('') + grp('Other steps', other, false);
+  }
   function render(){
     if (setup) return renderSetup();
     if (!proj) { app.innerHTML = `<header><h1>Shared project</h1></header><div class="empty">${err ? esc(err) + '<br><br><button class="btn" id="retry">Try again</button>' : 'Loading…'}</div>`;
@@ -220,7 +229,7 @@
         <button role="tab" data-tab="materials" aria-selected="${tab === 'materials'}">🧰 Materials${(proj.materials || []).length ? ' (' + proj.materials.length + ')' : ''}</button>
         <button role="tab" data-tab="chat" aria-selected="${tab === 'chat'}">💬 Chat${unread() ? '<span class="new">' + unread() + '</span>' : ''}</button></div>
       ${tab === 'chat' ? chatHtml() : `<form class="add" id="addf"><input id="newi" placeholder="${tab === 'steps' ? 'Add a step' : 'Add a material'}" autocomplete="off" enterkeyhint="done"><button class="btn">＋ Add</button></form>
-      ${list.length ? `<div class="card">${open.concat(fin).map(row).join('')}</div>` : `<div class="empty">No ${tab} yet. Add the first one above.</div>`}
+      ${list.length ? (tab === 'steps' ? stepGroups(list, row) : `<div class="card">${open.concat(fin).map(row).join('')}</div>`) : `<div class="empty">No ${tab} yet. Add the first one above.</div>`}
       <div class="sub" style="text-align:center;margin-top:8px">Tap an item to check it off. Changes show up for everyone.</div>`}`;
     document.getElementById('me').onclick = () => { setup = true; render(); };
     app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; try { localStorage.setItem('hh-share-tab-' + TOK, tab); } catch(e){} render(); });
